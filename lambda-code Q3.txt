@@ -1,0 +1,63 @@
+import json
+import boto3
+import time
+
+def lambda_handler(event, context):
+    athena = boto3.client('athena')
+    sns = boto3.client('sns')
+    
+    # === CONFIG ===
+    DATABASE = 'data-alert'                    
+     
+    SNS_TOPIC_ARN = 'arn:aws:sns:us-east-1:191287471771:data-quality-alert'  # 
+    
+    # === Athena query to check bad records ===
+    query = """
+        SELECT COUNT(*) AS bad_records
+        FROM incoming
+        WHERE order_id IS NULL OR price < 0
+    """
+    
+    # === Step 1: Run Athena query ===
+    response = athena.start_query_execution(
+        QueryString=query,
+        QueryExecutionContext={'Database': DATABASE},
+        ResultConfiguration={'OutputLocation': OUTPUT}
+    )
+    
+    query_execution_id = response['QueryExecutionId']
+    print(f"Started Athena query: {query_execution_id}")
+    
+    # === Step 2: Wait for query to complete ===
+    while True:
+        result = athena.get_query_execution(QueryExecutionId=query_execution_id)
+        state = result['QueryExecution']['Status']['State']
+        
+        if state in ['SUCCEEDED', 'FAILED', 'CANCELLED']:
+            print(f"Query finished with status: {state}")
+            break
+        time.sleep(2)
+    
+    if state != 'SUCCEEDED':
+        print("Athena query failed.")
+        return {"statusCode": 500, "body": "Athena query failed"}
+    
+    
+    # === Step 4: Send SNS alert if bad records > 0 ===
+    if bad_records > 0:
+        message = f"Data Quality Alert!\nFound {bad_records} bad records in latest upload.\n\nConditions checked:\n- Missing order_id\n- Negative price"
+        
+        sns.publish(
+            TopicArn=SNS_TOPIC_ARN,
+            Subject="Data Quality Alert: Bad Records Found",
+            Message=message
+        )
+        
+        print("SNS alert sent successfully.")
+    else:
+        print("Data quality check passed. No bad records found.")
+    
+    return {
+        "statusCode": 200,
+        "body": json.dumps({"bad_records": bad_records})
+    }

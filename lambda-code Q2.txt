@@ -1,0 +1,43 @@
+import json
+import boto3
+
+# Initialize S3 and SNS clients
+s3 = boto3.client('s3')
+sns = boto3.client('sns')
+
+# Replace with your SNS topic ARN
+SNS_TOPIC_ARN = 'arn:aws:sns:us-east-1:191287471771:my-s3-upload:014deed7-0824-4f1e-adbd-1e91723481b7'
+
+def lambda_handler(event, context):
+    try:
+        # Extract bucket and file details from the event
+        bucket_name = event['Records'][0]['s3']['bucket']['name']
+        file_key = event['Records'][0]['s3']['object']['key']
+
+        # Check if the uploaded file is a CSV
+        if file_key.lower().endswith('.csv'):
+            message = f"A new CSV file has been uploaded to S3.\n\nBucket: {bucket_name}\nFile: {file_key}"
+            subject = "S3 Notification: New CSV File Uploaded"
+
+            # Publish message to SNS topic
+            sns.publish(
+                TopicArn=SNS_TOPIC_ARN,
+                Message=message,
+                Subject=subject
+            )
+
+            print(f"Notification sent for file: {file_key}")
+        else:
+            print(f"Ignored non-CSV file: {file_key}")
+
+        return {
+            'statusCode': 200,
+            'body': json.dumps('Success')
+        }
+
+    except Exception as e:
+        print(f"Error: {str(e)}")
+        return {
+            'statusCode': 500,
+            'body': json.dumps('Error processing the event')
+        }
